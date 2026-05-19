@@ -28,39 +28,75 @@ ensureFeedbackTable($pdo);
 $category = 'general';
 $rating = 5;
 $message = '';
+$search = trim($_GET['q'] ?? '');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verifyCsrf($_POST['csrf_token'] ?? null);
+    $action = $_POST['action'] ?? 'create';
+
+    if ($action === 'delete' && ($user['role'] ?? '') === 'admin') {
+        $stmt = $pdo->prepare('DELETE FROM feedback WHERE id = ?');
+        $stmt->execute([(int)$_POST['feedback_id']]);
+        flash('success', 'Feedback deleted.');
+        header('Location: ' . $baseUrl . '/feedback.php?' . http_build_query(['q' => $_POST['q'] ?? '']));
+        exit;
+    }
 
     $category = $_POST['category'] ?? 'general';
     $rating = (int)($_POST['rating'] ?? 0);
     $message = trim($_POST['message'] ?? '');
     $allowedCategories = ['general', 'tournament', 'scoring', 'schedule', 'checkin', 'other'];
 
-    if (!in_array($category, $allowedCategories, true)) {
-        $category = 'general';
+    if ($action === 'update' && ($user['role'] ?? '') === 'admin') {
+        if (!in_array($category, $allowedCategories, true)) {
+            $category = 'general';
+        }
+        if ($rating < 1 || $rating > 5 || $message === '') {
+            flash('danger', 'Feedback needs a rating from 1 to 5 and a message.');
+        } else {
+            $stmt = $pdo->prepare('UPDATE feedback SET category = ?, rating = ?, message = ? WHERE id = ?');
+            $stmt->execute([$category, $rating, $message, (int)$_POST['feedback_id']]);
+            flash('success', 'Feedback updated.');
+        }
+        header('Location: ' . $baseUrl . '/feedback.php?' . http_build_query(['q' => $_POST['q'] ?? '']));
+        exit;
     }
 
-    if ($rating < 1 || $rating > 5) {
-        flash('danger', 'Choose a rating from 1 to 5.');
-    } elseif ($message === '') {
-        flash('danger', 'Please enter your feedback.');
-    } else {
-        $stmt = $pdo->prepare('INSERT INTO feedback (user_id, category, rating, message) VALUES (?, ?, ?, ?)');
-        $stmt->execute([(int)$user['id'], $category, $rating, $message]);
-        flash('success', 'Thank you. Your feedback has been submitted.');
-        header('Location: ' . $baseUrl . '/feedback.php');
-        exit;
+    if ($action === 'create') {
+        if (!in_array($category, $allowedCategories, true)) {
+            $category = 'general';
+        }
+
+        if ($rating < 1 || $rating > 5) {
+            flash('danger', 'Choose a rating from 1 to 5.');
+        } elseif ($message === '') {
+            flash('danger', 'Please enter your feedback.');
+        } else {
+            $stmt = $pdo->prepare('INSERT INTO feedback (user_id, category, rating, message) VALUES (?, ?, ?, ?)');
+            $stmt->execute([(int)$user['id'], $category, $rating, $message]);
+            flash('success', 'Thank you. Your feedback has been submitted.');
+            header('Location: ' . $baseUrl . '/feedback.php');
+            exit;
+        }
     }
 }
 
 $recentFeedback = [];
 if (($user['role'] ?? '') === 'admin') {
-    $recentFeedback = $pdo->query('SELECT f.category, f.rating, f.message, f.created_at, u.name
+    $feedbackSql = 'SELECT f.id, f.category, f.rating, f.message, f.created_at, u.name
         FROM feedback f
         JOIN users u ON u.id = f.user_id
-        ORDER BY f.created_at DESC
-        LIMIT 5')->fetchAll();
+        WHERE 1 = 1';
+    $feedbackParams = [];
+    if ($search !== '') {
+        $feedbackSql .= ' AND (u.name LIKE ? OR f.category LIKE ? OR f.rating LIKE ? OR f.message LIKE ? OR f.created_at LIKE ?)';
+        $like = '%' . $search . '%';
+        $feedbackParams = [$like, $like, $like, $like, $like];
+    }
+    $feedbackSql .= ' ORDER BY f.created_at DESC LIMIT 25';
+    $recentStmt = $pdo->prepare($feedbackSql);
+    $recentStmt->execute($feedbackParams);
+    $recentFeedback = $recentStmt->fetchAll();
 }
 
 require_once __DIR__ . '/includes/header.php';
@@ -78,6 +114,7 @@ require_once __DIR__ . '/includes/header.php';
         <h2 class="h5 mb-3">Send Feedback</h2>
         <form method="post" class="row g-3">
             <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>">
+            <input type="hidden" name="action" value="create">
 
             <div class="col-md-6">
                 <label class="form-label" for="category">Category</label>
@@ -121,15 +158,68 @@ require_once __DIR__ . '/includes/header.php';
     <aside class="feedback-card feedback-side">
         <h2 class="h5 text-white mb-3">Tournament Operations</h2>
         <p class="mb-4">Feedback helps directors, scorekeepers, and admins improve brackets, table flow, check-in, and scoring screens.</p>
+        <?php if (($user['role'] ?? '') === 'admin'): ?>
+            <form method="get" class="mb-3">
+                <label class="form-label text-white" for="feedbackSearch">Search Feedback</label>
+                <div class="input-group">
+                    <input class="form-control" id="feedbackSearch" name="q" value="<?= e($search) ?>" placeholder="Name, category, rating, message, or date">
+                    <button class="btn btn-light" type="submit">Search</button>
+                    <?php if ($search !== ''): ?>
+                        <a class="btn btn-outline-light" href="<?= $baseUrl ?>/feedback.php">Clear</a>
+                    <?php endif; ?>
+                </div>
+            </form>
+        <?php endif; ?>
         <?php if ($recentFeedback): ?>
             <div class="activity-list">
                 <?php foreach ($recentFeedback as $item): ?>
                     <div class="activity-item">
-                        <div>
+                        <form method="post" class="feedback-admin-form">
+                            <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>">
+                            <input type="hidden" name="action" value="update">
+                            <input type="hidden" name="feedback_id" value="<?= (int)$item['id'] ?>">
+                            <input type="hidden" name="q" value="<?= e($search) ?>">
                             <strong><?= e($item['name']) ?></strong>
-                            <div class="small"><?= e(ucfirst($item['category'])) ?>, rating <?= (int)$item['rating'] ?></div>
+                            <div class="row g-2 mt-2">
+                                <div class="col-sm-7">
+                                    <select class="form-select form-select-sm" name="category">
+                                        <?php foreach ([
+                                            'general' => 'General',
+                                            'tournament' => 'Tournament Management',
+                                            'scoring' => 'Live Scoring',
+                                            'schedule' => 'Match Scheduling',
+                                            'checkin' => 'Player Check-in',
+                                            'other' => 'Other',
+                                        ] as $value => $label): ?>
+                                            <option value="<?= e($value) ?>" <?= $item['category'] === $value ? 'selected' : '' ?>><?= e($label) ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </div>
+                                <div class="col-sm-5">
+                                    <select class="form-select form-select-sm" name="rating">
+                                        <?php for ($i = 1; $i <= 5; $i++): ?>
+                                            <option value="<?= $i ?>" <?= (int)$item['rating'] === $i ? 'selected' : '' ?>>Rating <?= $i ?></option>
+                                        <?php endfor; ?>
+                                    </select>
+                                </div>
+                                <div class="col-12">
+                                    <textarea class="form-control form-control-sm" name="message" rows="2" required><?= e($item['message']) ?></textarea>
+                                </div>
+                                <div class="col-12">
+                                    <button class="btn btn-sm btn-light">Save</button>
+                                </div>
+                            </div>
+                        </form>
+                        <div class="text-end">
+                            <time class="small d-block mb-2" datetime="<?= e($item['created_at']) ?>"><?= e($item['created_at']) ?></time>
+                            <form method="post" data-confirm="Delete this feedback?">
+                                <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>">
+                                <input type="hidden" name="action" value="delete">
+                                <input type="hidden" name="feedback_id" value="<?= (int)$item['id'] ?>">
+                                <input type="hidden" name="q" value="<?= e($search) ?>">
+                                <button class="btn btn-sm btn-outline-light">Delete</button>
+                            </form>
                         </div>
-                        <time class="small" datetime="<?= e($item['created_at']) ?>"><?= e($item['created_at']) ?></time>
                     </div>
                 <?php endforeach; ?>
             </div>

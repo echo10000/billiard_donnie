@@ -1,7 +1,7 @@
 <?php
 define('ALLOWED', true);
 require_once __DIR__ . '/../includes/auth.php';
-guard_role(['admin', 'scorekeeper']);
+guard_role(['admin', 'director', 'scorekeeper']);
 $baseUrl = rtrim(BASE_URL, '/');
 
 function json_out(array $payload): void
@@ -37,6 +37,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax'])) {
         $pdo->prepare('UPDATE matches SET status = "active" WHERE id = ? AND status = "pending"')->execute([$matchId]);
     } elseif ($_POST['action'] === 'complete') {
         $winnerId = (int)$_POST['winner_id'];
+        if (!in_array($winnerId, [(int)$match['player1_id'], (int)$match['player2_id']], true)) {
+            json_out(['ok' => false, 'message' => 'Invalid match winner.']);
+        }
         $pdo->prepare('UPDATE matches SET winner_id = ?, status = "completed" WHERE id = ?')->execute([$winnerId, $matchId]);
         advanceBracket($pdo, $matchId, $winnerId);
         logAction($pdo, current_user()['id'], 'Completed match ' . $matchId);
@@ -48,15 +51,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax'])) {
 
 $tournaments = $pdo->query("SELECT id, name FROM tournaments WHERE status = 'active' ORDER BY start_date DESC")->fetchAll();
 $tournamentId = (int)($_GET['tournament_id'] ?? ($tournaments[0]['id'] ?? 0));
+$search = trim($_GET['q'] ?? '');
 
-$matchesStmt = $pdo->prepare('SELECT m.id, m.player1_id, m.player2_id, m.scheduled_time, m.status, m.race_to,
+$matchSql = 'SELECT m.id, m.player1_id, m.player2_id, m.table_number, m.scheduled_time, m.status, m.race_to,
         u1.name AS p1_name, u2.name AS p2_name
     FROM matches m
     LEFT JOIN players p1 ON p1.id = m.player1_id LEFT JOIN users u1 ON u1.id = p1.user_id
     LEFT JOIN players p2 ON p2.id = m.player2_id LEFT JOIN users u2 ON u2.id = p2.user_id
     WHERE m.tournament_id = ? AND m.status IN ("pending","active") AND m.player1_id IS NOT NULL AND m.player2_id IS NOT NULL
-    ORDER BY m.status = "active" DESC, COALESCE(m.scheduled_time, "9999-12-31"), m.id');
-$matchesStmt->execute([$tournamentId]);
+';
+$matchParams = [$tournamentId];
+if ($search !== '') {
+    $matchSql .= ' AND (m.id LIKE ? OR u1.name LIKE ? OR u2.name LIKE ? OR m.table_number LIKE ? OR m.status LIKE ?)';
+    $like = '%' . $search . '%';
+    array_push($matchParams, $like, $like, $like, $like, $like);
+}
+$matchSql .= ' ORDER BY m.status = "active" DESC, COALESCE(m.scheduled_time, "9999-12-31"), m.id';
+$matchesStmt = $pdo->prepare($matchSql);
+$matchesStmt->execute($matchParams);
 $matches = $matchesStmt->fetchAll();
 $matchId = (int)($_GET['match_id'] ?? ($matches[0]['id'] ?? 0));
 
@@ -78,6 +90,7 @@ require_once __DIR__ . '/../includes/header.php';
             <p class="text-muted mb-0">Tablet-friendly rack entry for active tables.</p>
         </div>
         <form method="get" action="<?= $baseUrl ?>/scorekeeper/live-score.php" class="live-score-selector">
+            <input type="hidden" name="q" value="<?= e($search) ?>">
             <select class="form-select" name="tournament_id" aria-label="Tournament" onchange="this.form.submit()">
                 <?php foreach ($tournaments as $t): ?><option value="<?= (int)$t['id'] ?>" <?= $tournamentId === (int)$t['id'] ? 'selected' : '' ?>><?= e($t['name']) ?></option><?php endforeach; ?>
             </select>
@@ -86,6 +99,23 @@ require_once __DIR__ . '/../includes/header.php';
             </select>
         </form>
     </div>
+
+    <form method="get" class="card mb-4">
+        <div class="card-body row g-3 align-items-end">
+            <input type="hidden" name="tournament_id" value="<?= $tournamentId ?>">
+            <input type="hidden" name="match_id" value="<?= $matchId ?>">
+            <div class="col-md-9">
+                <label class="form-label" for="liveScoreSearch">Search Active Matches</label>
+                <input class="form-control" id="liveScoreSearch" name="q" value="<?= e($search) ?>" placeholder="Search by match ID, player, table, or status">
+            </div>
+            <div class="col-md-3 action-stack justify-content-start">
+                <button class="btn btn-primary" type="submit">Search</button>
+                <?php if ($search !== ''): ?>
+                    <a class="btn btn-outline-secondary" href="<?= $baseUrl ?>/scorekeeper/live-score.php?tournament_id=<?= $tournamentId ?>">Clear</a>
+                <?php endif; ?>
+            </div>
+        </div>
+    </form>
 
     <?php if (!$selected): ?>
         <div class="empty-state">

@@ -6,6 +6,7 @@ $baseUrl = rtrim(BASE_URL, '/');
 
 $tournaments = $pdo->query('SELECT id, name FROM tournaments ORDER BY start_date DESC')->fetchAll();
 $tournamentId = (int)($_GET['tournament_id'] ?? ($_POST['tournament_id'] ?? ($tournaments[0]['id'] ?? 0)));
+$search = trim($_GET['q'] ?? '');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verifyCsrf($_POST['csrf_token'] ?? null);
@@ -14,18 +15,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt->execute([(int)$data['table_number'] ?: null, $data['scheduled_time'] ?? '', $data['status'], (int)$matchId, $tournamentId]);
     }
     flash('success', 'Schedule saved.');
-    header('Location: ' . $baseUrl . '/director/schedule.php?tournament_id=' . $tournamentId);
+    header('Location: ' . $baseUrl . '/director/schedule.php?' . http_build_query([
+        'tournament_id' => $tournamentId,
+        'q' => $_POST['q'] ?? '',
+    ]));
     exit;
 }
 
-$stmt = $pdo->prepare('SELECT m.id, m.table_number, m.scheduled_time, m.status,
+$scheduleSql = 'SELECT m.id, m.table_number, m.scheduled_time, m.status,
         u1.name AS p1_name, u2.name AS p2_name
     FROM matches m
     LEFT JOIN players p1 ON p1.id = m.player1_id LEFT JOIN users u1 ON u1.id = p1.user_id
     LEFT JOIN players p2 ON p2.id = m.player2_id LEFT JOIN users u2 ON u2.id = p2.user_id
     WHERE m.tournament_id = ? AND m.status <> "completed"
-    ORDER BY COALESCE(m.scheduled_time, "9999-12-31"), m.id');
-$stmt->execute([$tournamentId]);
+';
+$scheduleParams = [$tournamentId];
+if ($search !== '') {
+    $scheduleSql .= ' AND (m.id LIKE ? OR u1.name LIKE ? OR u2.name LIKE ? OR m.table_number LIKE ? OR m.status LIKE ?)';
+    $like = '%' . $search . '%';
+    array_push($scheduleParams, $like, $like, $like, $like, $like);
+}
+$scheduleSql .= ' ORDER BY COALESCE(m.scheduled_time, "9999-12-31"), m.id';
+$stmt = $pdo->prepare($scheduleSql);
+$stmt->execute($scheduleParams);
 $matches = $stmt->fetchAll();
 
 require_once __DIR__ . '/../includes/header.php';
@@ -36,6 +48,7 @@ require_once __DIR__ . '/../includes/header.php';
         <p class="text-muted mb-0">Assign tables, times, and status for upcoming matches.</p>
     </div>
     <form method="get" class="action-stack">
+        <input type="hidden" name="q" value="<?= e($search) ?>">
         <select class="form-select" name="tournament_id">
             <?php foreach ($tournaments as $t): ?><option value="<?= (int)$t['id'] ?>" <?= $tournamentId === (int)$t['id'] ? 'selected' : '' ?>><?= e($t['name']) ?></option><?php endforeach; ?>
         </select>
@@ -43,9 +56,26 @@ require_once __DIR__ . '/../includes/header.php';
     </form>
 </div>
 
+<form method="get" class="card mb-4">
+    <div class="card-body row g-3 align-items-end">
+        <input type="hidden" name="tournament_id" value="<?= $tournamentId ?>">
+        <div class="col-md-9">
+            <label class="form-label" for="scheduleSearch">Search Schedule</label>
+            <input class="form-control" id="scheduleSearch" name="q" value="<?= e($search) ?>" placeholder="Search by match ID, player, table, or status">
+        </div>
+        <div class="col-md-3 action-stack justify-content-start">
+            <button class="btn btn-primary" type="submit">Search</button>
+            <?php if ($search !== ''): ?>
+                <a class="btn btn-outline-secondary" href="<?= $baseUrl ?>/director/schedule.php?tournament_id=<?= $tournamentId ?>">Clear</a>
+            <?php endif; ?>
+        </div>
+    </div>
+</form>
+
 <form method="post">
     <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>">
     <input type="hidden" name="tournament_id" value="<?= $tournamentId ?>">
+    <input type="hidden" name="q" value="<?= e($search) ?>">
     <?php if ($matches): ?>
         <div class="table-responsive">
             <table class="table table-striped align-middle">

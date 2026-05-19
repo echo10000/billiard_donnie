@@ -6,8 +6,22 @@ if (!defined('ALLOWED')) {
 $user = current_user();
 $base = rtrim(BASE_URL, '/');
 $currentPath = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: '';
-$navClass = static function (string $path) use ($base, $currentPath): string {
-    return str_starts_with($currentPath, $base . $path) ? 'nav-link active' : 'nav-link';
+$isActive = static function (string $path) use ($base, $currentPath): bool {
+    return str_starts_with($currentPath, $base . $path);
+};
+$navClass = static function (string $path) use ($isActive): string {
+    return $isActive($path) ? 'nav-link active' : 'nav-link';
+};
+$dropdownClass = static function (array $paths) use ($isActive): string {
+    foreach ($paths as $path) {
+        if ($isActive($path)) {
+            return 'nav-link dropdown-toggle active';
+        }
+    }
+    return 'nav-link dropdown-toggle';
+};
+$dropdownItemClass = static function (string $path) use ($isActive): string {
+    return $isActive($path) ? 'dropdown-item active' : 'dropdown-item';
 };
 ?>
 <!doctype html>
@@ -33,30 +47,78 @@ $navClass = static function (string $path) use ($base, $currentPath): string {
                 <ul class="navbar-nav me-auto">
                     <li class="nav-item"><a class="<?= $navClass('/dashboard.php') ?>" href="<?= $base ?>/dashboard.php">Dashboard</a></li>
                     <?php if ($user['role'] === 'admin'): ?>
-                        <li class="nav-item"><a class="<?= $navClass('/admin/users.php') ?>" href="<?= $base ?>/admin/users.php">Users</a></li>
-                        <li class="nav-item"><a class="<?= $navClass('/admin/tournaments.php') ?>" href="<?= $base ?>/admin/tournaments.php">Tournaments</a></li>
-                        <li class="nav-item"><a class="<?= $navClass('/admin/brackets.php') ?>" href="<?= $base ?>/admin/brackets.php">Brackets</a></li>
+                        <li class="nav-item dropdown">
+                            <a class="<?= $dropdownClass(['/admin/users.php', '/admin/tournaments.php', '/admin/brackets.php']) ?>" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                                Manage
+                            </a>
+                            <ul class="dropdown-menu app-dropdown">
+                                <li><a class="<?= $dropdownItemClass('/admin/users.php') ?>" href="<?= $base ?>/admin/users.php"><i class="bi bi-people"></i> Users</a></li>
+                                <li><a class="<?= $dropdownItemClass('/admin/tournaments.php') ?>" href="<?= $base ?>/admin/tournaments.php"><i class="bi bi-trophy"></i> Tournaments</a></li>
+                                <li><a class="<?= $dropdownItemClass('/admin/brackets.php') ?>" href="<?= $base ?>/admin/brackets.php"><i class="bi bi-diagram-3"></i> Brackets</a></li>
+                            </ul>
+                        </li>
+                    <?php elseif ($user['role'] === 'director'): ?>
+                        <li class="nav-item dropdown">
+                            <a class="<?= $dropdownClass(['/admin/tournaments.php']) ?>" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                                Manage
+                            </a>
+                            <ul class="dropdown-menu app-dropdown">
+                                <li><a class="<?= $dropdownItemClass('/admin/tournaments.php') ?>" href="<?= $base ?>/admin/tournaments.php"><i class="bi bi-trophy"></i> Tournaments</a></li>
+                            </ul>
+                        </li>
                     <?php endif; ?>
                     <?php if (in_array($user['role'], ['admin', 'director'], true)): ?>
-                        <?php if ($user['role'] === 'director'): ?>
-                            <li class="nav-item"><a class="<?= $navClass('/admin/tournaments.php') ?>" href="<?= $base ?>/admin/tournaments.php">Tournaments</a></li>
-                        <?php endif; ?>
-                        <li class="nav-item"><a class="<?= $navClass('/director/matches.php') ?>" href="<?= $base ?>/director/matches.php">Matches</a></li>
-                        <li class="nav-item"><a class="<?= $navClass('/director/schedule.php') ?>" href="<?= $base ?>/director/schedule.php">Schedule</a></li>
-                        <li class="nav-item"><a class="<?= $navClass('/director/checkin.php') ?>" href="<?= $base ?>/director/checkin.php">Check-in</a></li>
+                        <li class="nav-item dropdown">
+                            <a class="<?= $dropdownClass(['/director/overview.php', '/director/matches.php', '/director/schedule.php', '/director/checkin.php']) ?>" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                                Operations
+                            </a>
+                            <ul class="dropdown-menu app-dropdown">
+                                <li><a class="<?= $dropdownItemClass('/director/overview.php') ?>" href="<?= $base ?>/director/overview.php"><i class="bi bi-speedometer2"></i> Overview</a></li>
+                                <li><a class="<?= $dropdownItemClass('/director/matches.php') ?>" href="<?= $base ?>/director/matches.php"><i class="bi bi-list-check"></i> Matches</a></li>
+                                <li><a class="<?= $dropdownItemClass('/director/schedule.php') ?>" href="<?= $base ?>/director/schedule.php"><i class="bi bi-calendar2-week"></i> Schedule</a></li>
+                                <li><a class="<?= $dropdownItemClass('/director/checkin.php') ?>" href="<?= $base ?>/director/checkin.php"><i class="bi bi-person-check"></i> Check-in</a></li>
+                            </ul>
+                        </li>
                     <?php endif; ?>
-                    <?php if (in_array($user['role'], ['admin', 'scorekeeper'], true)): ?>
-                        <li class="nav-item"><a class="<?= $navClass('/scorekeeper/live-score.php') ?>" href="<?= $base ?>/scorekeeper/live-score.php">Live Score</a></li>
+                    <?php if (in_array($user['role'], ['admin', 'director', 'scorekeeper'], true)): ?>
+                        <li class="nav-item dropdown">
+                            <a class="<?= $dropdownClass(['/scorekeeper/live-score.php']) ?>" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                                Scoring
+                            </a>
+                            <ul class="dropdown-menu app-dropdown">
+                                <li><a class="<?= $dropdownItemClass('/scorekeeper/live-score.php') ?>" href="<?= $base ?>/scorekeeper/live-score.php"><i class="bi bi-broadcast"></i> Live Score</a></li>
+                            </ul>
+                        </li>
                     <?php endif; ?>
-                    <?php if (in_array($user['role'], ['admin', 'player'], true)): ?>
-                        <li class="nav-item"><a class="<?= $navClass('/player/my-matches.php') ?>" href="<?= $base ?>/player/my-matches.php">My Matches</a></li>
+                    <?php if ($user['role'] === 'player'): ?>
+                        <li class="nav-item dropdown">
+                            <a class="<?= $dropdownClass(['/player/my-matches.php']) ?>" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                                Player
+                            </a>
+                            <ul class="dropdown-menu app-dropdown">
+                                <li><a class="<?= $dropdownItemClass('/player/my-matches.php') ?>" href="<?= $base ?>/player/my-matches.php"><i class="bi bi-person-lines-fill"></i> My Matches</a></li>
+                            </ul>
+                        </li>
                     <?php endif; ?>
-                    <li class="nav-item"><a class="<?= $navClass('/feedback.php') ?>" href="<?= $base ?>/feedback.php">Feedback</a></li>
                 </ul>
-                <div class="navbar-user d-flex flex-wrap align-items-center gap-2">
-                    <span class="navbar-text"><?= e($user['name']) ?> <span class="badge text-bg-success"><?= e($user['role']) ?></span></span>
-                    <a class="btn btn-outline-light btn-sm" href="<?= $base ?>/logout.php">Logout</a>
-                </div>
+                <ul class="navbar-nav navbar-user">
+                    <li class="nav-item dropdown">
+                        <a class="nav-link dropdown-toggle user-menu-toggle" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                            <span class="user-name"><?= e($user['name']) ?></span>
+                            <span class="badge text-bg-success"><?= e($user['role']) ?></span>
+                        </a>
+                        <ul class="dropdown-menu dropdown-menu-end app-dropdown user-dropdown">
+                            <li class="dropdown-header">
+                                <strong><?= e($user['name']) ?></strong>
+                                <span><?= e(ucfirst($user['role'])) ?></span>
+                            </li>
+                            <li><hr class="dropdown-divider"></li>
+                            <li><a class="<?= $dropdownItemClass('/feedback.php') ?>" href="<?= $base ?>/feedback.php"><i class="bi bi-chat-square-text"></i> Feedback</a></li>
+                            <li><hr class="dropdown-divider"></li>
+                            <li><a class="dropdown-item text-danger" href="<?= $base ?>/logout.php"><i class="bi bi-box-arrow-right"></i> Logout</a></li>
+                        </ul>
+                    </li>
+                </ul>
             <?php endif; ?>
         </div>
     </div>
